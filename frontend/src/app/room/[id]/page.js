@@ -9,46 +9,35 @@ export default function Room() {
   const [stream, setStream] = useState(null);
 
   useEffect(() => {
-    socketRef.current = io("http://localhost:5000");
+    const init = async () => {
+      socketRef.current = io("http://localhost:5000");
 
-    // 1. Join the room
-    const roomId = window.location.pathname.split("/").pop();
-    socketRef.current.emit("join-room", roomId);
-
-    // 2. Get user media
-    navigator.mediaDevices.getUserMedia({ video: true, audio: true })
-      .then((myStream) => {
-        setStream(myStream);
-        localVideoRef.current.srcObject = myStream;
+      // 1. Get local media first
+      const myStream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: true,
       });
 
-    // 3. When a user joins, create WebRTC offer
-    socketRef.current.on("user-joined", (userId) => {
-      createOffer(userId);
-    });
+      setStream(myStream);
+      localVideoRef.current.srcObject = myStream;
 
-    // 4. Receive offer
-    socketRef.current.on("offer", async ({ from, offer }) => {
-      const pc = createPeerConnection(from);
-      await pc.setRemoteDescription(new RTCSessionDescription(offer));
+      // 2. Now join the room AFTER stream is ready
+      const roomId = window.location.pathname.split("/").pop();
+      socketRef.current.emit("join-room", roomId);
 
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
+      // 3. When someone joins
+      socketRef.current.on("user-joined", (userId) => {
+        if (!stream) return; // safety check
+        createOffer(userId);
+      });
 
-      socketRef.current.emit("answer", { to: from, answer });
-    });
+      // 4. Handle offer, answer, candidates
+      socketRef.current.on("offer", handleOffer);
+      socketRef.current.on("answer", handleAnswer);
+      socketRef.current.on("ice-candidate", handleIceCandidate);
+    };
 
-    // 5. Receive answer
-    socketRef.current.on("answer", async ({ from, answer }) => {
-      await peerRef.current[from].setRemoteDescription(
-        new RTCSessionDescription(answer)
-      );
-    });
-
-    // 6. Receive ICE candidate
-    socketRef.current.on("ice-candidate", ({ from, candidate }) => {
-      peerRef.current[from].addIceCandidate(new RTCIceCandidate(candidate));
-    });
+    init();
   }, []);
 
   function createPeerConnection(userId) {
